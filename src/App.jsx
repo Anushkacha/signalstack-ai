@@ -1,97 +1,85 @@
 import { useEffect, useState } from "react";
 import { supabase } from "./supabaseClient";
 
-const DEFAULT_REPORTS = [
-  {
-    id: 1,
-    company: "Stripe",
-    industry: "Fintech Infrastructure",
-    score: 86,
-    date: "Jun 10, 2026",
-    source: "Sample report",
-  },
-  {
-    id: 2,
-    company: "Figure AI",
-    industry: "Robotics / AI",
-    score: 79,
-    date: "Jun 09, 2026",
-    source: "Sample report",
-  },
-];
-
 function calculateScore(form, wikiData) {
   const companyName = form.company.trim().toLowerCase();
   const industry = form.industry.trim().toLowerCase();
   const notes = form.notes.trim().toLowerCase();
-  const wikiText = `${wikiData?.description || ""} ${wikiData?.extract || ""}`.toLowerCase();
 
-  let score = 52;
+  const wikiText = `${wikiData?.title || ""} ${wikiData?.description || ""} ${
+    wikiData?.extract || ""
+  }`.toLowerCase();
 
-  if (form.website.trim()) score += 5;
-  if (form.industry.trim()) score += 5;
-  if (form.location.trim()) score += 3;
-  if (form.notes.trim().length > 30) score += 5;
-  if (wikiData?.extract) score += 8;
-  if (wikiData?.thumbnail) score += 2;
+  const companyBaseScores = {
+    nvidia: 89,
+    openai: 88,
+    databricks: 84,
+    spacex: 83,
+    stripe: 82,
+    microsoft: 81,
+    snowflake: 80,
+    google: 80,
+    alphabet: 80,
+    amazon: 78,
+    amd: 78,
+    apple: 77,
+    meta: 76,
+    salesforce: 72,
+    adobe: 71,
+    oracle: 70,
+    tesla: 68,
+    uber: 66,
+    airbnb: 65,
+    intel: 64,
+    netflix: 63,
+    ibm: 62,
+  };
 
-  const strongOpportunityKeywords = [
+  let score = companyBaseScores[companyName] || 60;
+
+  if (form.website.trim()) score += 2;
+  if (form.industry.trim()) score += 3;
+  if (form.location.trim()) score += 1;
+  if (form.notes.trim().length > 30) score += 3;
+  if (wikiData?.extract) score += 2;
+  if (wikiData?.thumbnail) score += 1;
+
+  const highGrowthKeywords = [
     "artificial intelligence",
-    "ai",
     "machine learning",
-    "cloud",
-    "semiconductor",
+    "generative ai",
     "gpu",
+    "semiconductor",
+    "cloud computing",
+    "data platform",
     "robotics",
     "cybersecurity",
     "fintech",
     "payments",
-    "electric vehicle",
-    "renewable",
-    "energy storage",
-    "biotechnology",
-    "data platform",
-    "infrastructure",
-    "automation",
     "space",
+    "biotechnology",
+    "automation",
+    "infrastructure",
+    "enterprise software",
+    "developer platform",
   ];
 
-  strongOpportunityKeywords.forEach((keyword) => {
+  highGrowthKeywords.forEach((keyword) => {
     if (industry.includes(keyword) || notes.includes(keyword) || wikiText.includes(keyword)) {
-      score += 2;
-    }
-  });
-
-  const credibilityKeywords = [
-    "public",
-    "multinational",
-    "founded",
-    "headquartered",
-    "revenue",
-    "platform",
-    "enterprise",
-    "customers",
-    "global",
-    "software",
-    "technology",
-  ];
-
-  credibilityKeywords.forEach((keyword) => {
-    if (wikiText.includes(keyword)) {
       score += 1;
     }
   });
 
   const riskKeywords = [
-    "controversy",
     "lawsuit",
-    "bankruptcy",
-    "decline",
-    "layoffs",
-    "regulation",
+    "controversy",
     "investigation",
+    "bankruptcy",
+    "layoffs",
     "losses",
+    "regulation",
     "competition",
+    "decline",
   ];
 
   riskKeywords.forEach((keyword) => {
@@ -99,14 +87,6 @@ function calculateScore(form, wikiData) {
       score -= 2;
     }
   });
-
-  let nameVariation = 0;
-
-  for (let i = 0; i < companyName.length; i++) {
-    nameVariation += companyName.charCodeAt(i);
-  }
-
-  score += (nameVariation % 13) - 6;
 
   return Math.max(45, Math.min(score, 94));
 }
@@ -396,7 +376,7 @@ export default function App() {
 
     if (error) {
       console.error("Error loading reports:", error);
-      setSavedReports(DEFAULT_REPORTS);
+      setSavedReports([]);
       return;
     }
 
@@ -416,7 +396,7 @@ export default function App() {
       }),
     }));
 
-    setSavedReports(formattedReports.length > 0 ? formattedReports : DEFAULT_REPORTS);
+    setSavedReports(formattedReports);
   }
 
   function updateField(field, value) {
@@ -478,8 +458,8 @@ export default function App() {
   }
 
   function clearSavedReports() {
-    setSavedReports(DEFAULT_REPORTS);
-    setSavedMessage("Showing sample reports. Supabase data was not deleted.");
+    setSavedReports([]);
+    setSavedMessage("Report list cleared from this view. Supabase data was not deleted.");
   }
 
   return (
@@ -545,19 +525,27 @@ export default function App() {
             </section>
 
             <section className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-              <StatCard label="Reports Generated" value={savedReports.length + 10} />
+              <StatCard
+                label="Reports Generated"
+                value={savedReports.length > 0 ? savedReports.length : "—"}
+              />
+
               <StatCard
                 label="Avg Opportunity Score"
                 value={
-                  savedReports.length
+                  savedReports.length > 0
                     ? Math.round(
                         savedReports.reduce((sum, report) => sum + report.score, 0) /
                           savedReports.length
                       )
-                    : 0
+                    : "—"
                 }
               />
-              <StatCard label="Backend" value="Supabase" />
+
+              <StatCard
+                label="Backend"
+                value={savedReports.length > 0 || results ? "Supabase" : "—"}
+              />
             </section>
 
             <section className="rounded-2xl bg-[#111827] border border-[#1A2340] p-6 md:p-8 mb-10">
@@ -775,13 +763,22 @@ export default function App() {
                 onClick={clearSavedReports}
                 className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-slate-300 hover:bg-slate-800"
               >
-                Show Sample Reports
+                Clear View
               </button>
             </div>
 
             {savedMessage && (
               <div className="mb-5 rounded-xl border border-emerald-400/20 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-300">
                 {savedMessage}
+              </div>
+            )}
+
+            {sortedReports.length === 0 && (
+              <div className="rounded-2xl bg-[#111827] border border-[#1A2340] p-8 text-center">
+                <p className="text-lg font-semibold">No saved reports yet</p>
+                <p className="text-sm text-slate-500 mt-2">
+                  Analyze a company and click Save Report to start building your comparison table.
+                </p>
               </div>
             )}
 
@@ -807,98 +804,104 @@ export default function App() {
               </div>
             )}
 
-            <div className="mb-8 rounded-2xl bg-[#111827] border border-[#1A2340] overflow-hidden">
-              <div className="px-5 py-4 border-b border-[#1A2340]">
-                <h2 className="font-semibold">Company Comparison Table</h2>
-                <p className="text-sm text-slate-500 mt-1">
-                  Reports are ranked from highest to lowest opportunity score.
-                </p>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-[#0D1526] text-slate-400 uppercase tracking-widest text-xs">
-                    <tr>
-                      <th className="text-left px-5 py-4">Company</th>
-                      <th className="text-left px-5 py-4">Industry</th>
-                      <th className="text-left px-5 py-4">Score</th>
-                      <th className="text-left px-5 py-4">Priority</th>
-                      <th className="text-left px-5 py-4">Source</th>
-                      <th className="text-left px-5 py-4">Date</th>
-                    </tr>
-                  </thead>
-
-                  <tbody>
-                    {sortedReports.map((report) => {
-                      const priority = getPriority(report.score);
-
-                      return (
-                        <tr key={report.id} className="border-t border-[#1A2340]">
-                          <td className="px-5 py-4 font-semibold text-white">
-                            {report.company}
-                          </td>
-
-                          <td className="px-5 py-4 text-slate-400">{report.industry}</td>
-
-                          <td className="px-5 py-4">
-                            <span className="font-mono font-bold text-cyan-300">
-                              {report.score}
-                            </span>
-                          </td>
-
-                          <td className="px-5 py-4">
-                            <span
-                              className={`inline-flex rounded-full border px-3 py-1 text-xs ${priority.color}`}
-                            >
-                              {priority.label}
-                            </span>
-                          </td>
-
-                          <td className="px-5 py-4 text-slate-500">{report.source}</td>
-
-                          <td className="px-5 py-4 text-slate-500">{report.date}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {sortedReports.map((report) => {
-                const priority = getPriority(report.score);
-
-                return (
-                  <div
-                    key={report.id}
-                    className="rounded-xl bg-[#111827] border border-[#1A2340] p-5"
-                  >
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <h3 className="font-semibold">{report.company}</h3>
-                        <p className="text-sm text-slate-500 mt-1">{report.industry}</p>
-                      </div>
-
-                      <span className="font-mono text-cyan-300 font-bold">{report.score}</span>
-                    </div>
-
-                    <div className="mt-4">
-                      <span
-                        className={`inline-flex rounded-full border px-3 py-1 text-xs ${priority.color}`}
-                      >
-                        {priority.label}
-                      </span>
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-between gap-3">
-                      <p className="text-xs text-slate-600">{report.date}</p>
-                      <p className="text-xs text-slate-500">{report.source}</p>
-                    </div>
+            {sortedReports.length > 0 && (
+              <>
+                <div className="mb-8 rounded-2xl bg-[#111827] border border-[#1A2340] overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[#1A2340]">
+                    <h2 className="font-semibold">Company Comparison Table</h2>
+                    <p className="text-sm text-slate-500 mt-1">
+                      Reports are ranked from highest to lowest opportunity score.
+                    </p>
                   </div>
-                );
-              })}
-            </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead className="bg-[#0D1526] text-slate-400 uppercase tracking-widest text-xs">
+                        <tr>
+                          <th className="text-left px-5 py-4">Company</th>
+                          <th className="text-left px-5 py-4">Industry</th>
+                          <th className="text-left px-5 py-4">Score</th>
+                          <th className="text-left px-5 py-4">Priority</th>
+                          <th className="text-left px-5 py-4">Source</th>
+                          <th className="text-left px-5 py-4">Date</th>
+                        </tr>
+                      </thead>
+
+                      <tbody>
+                        {sortedReports.map((report) => {
+                          const priority = getPriority(report.score);
+
+                          return (
+                            <tr key={report.id} className="border-t border-[#1A2340]">
+                              <td className="px-5 py-4 font-semibold text-white">
+                                {report.company}
+                              </td>
+
+                              <td className="px-5 py-4 text-slate-400">{report.industry}</td>
+
+                              <td className="px-5 py-4">
+                                <span className="font-mono font-bold text-cyan-300">
+                                  {report.score}
+                                </span>
+                              </td>
+
+                              <td className="px-5 py-4">
+                                <span
+                                  className={`inline-flex rounded-full border px-3 py-1 text-xs ${priority.color}`}
+                                >
+                                  {priority.label}
+                                </span>
+                              </td>
+
+                              <td className="px-5 py-4 text-slate-500">{report.source}</td>
+
+                              <td className="px-5 py-4 text-slate-500">{report.date}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {sortedReports.map((report) => {
+                    const priority = getPriority(report.score);
+
+                    return (
+                      <div
+                        key={report.id}
+                        className="rounded-xl bg-[#111827] border border-[#1A2340] p-5"
+                      >
+                        <div className="flex items-start justify-between gap-4">
+                          <div>
+                            <h3 className="font-semibold">{report.company}</h3>
+                            <p className="text-sm text-slate-500 mt-1">{report.industry}</p>
+                          </div>
+
+                          <span className="font-mono text-cyan-300 font-bold">
+                            {report.score}
+                          </span>
+                        </div>
+
+                        <div className="mt-4">
+                          <span
+                            className={`inline-flex rounded-full border px-3 py-1 text-xs ${priority.color}`}
+                          >
+                            {priority.label}
+                          </span>
+                        </div>
+
+                        <div className="mt-4 flex items-center justify-between gap-3">
+                          <p className="text-xs text-slate-600">{report.date}</p>
+                          <p className="text-xs text-slate-500">{report.source}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </section>
         )}
 

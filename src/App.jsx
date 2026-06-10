@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { supabase } from "./supabaseClient";
 
-const INITIAL_SAVED_REPORTS = [
+const DEFAULT_REPORTS = [
   {
     id: 1,
     company: "Stripe",
     industry: "Fintech Infrastructure",
     score: 86,
     date: "Jun 10, 2026",
+    source: "Sample report",
   },
   {
     id: 2,
@@ -14,34 +16,248 @@ const INITIAL_SAVED_REPORTS = [
     industry: "Robotics / AI",
     score: 79,
     date: "Jun 09, 2026",
+    source: "Sample report",
   },
 ];
 
-function createMockResult(form) {
-  const companyName = form.company.trim() || "This company";
-  const industry = form.industry.trim() || "its market";
+function calculateScore(form, wikiData) {
+  const companyName = form.company.trim().toLowerCase();
+  const industry = form.industry.trim().toLowerCase();
+  const notes = form.notes.trim().toLowerCase();
+  const wikiText = `${wikiData?.description || ""} ${wikiData?.extract || ""}`.toLowerCase();
+
+  let score = 52;
+
+  if (form.website.trim()) score += 5;
+  if (form.industry.trim()) score += 5;
+  if (form.location.trim()) score += 3;
+  if (form.notes.trim().length > 30) score += 5;
+  if (wikiData?.extract) score += 8;
+  if (wikiData?.thumbnail) score += 2;
+
+  const strongOpportunityKeywords = [
+    "artificial intelligence",
+    "ai",
+    "machine learning",
+    "cloud",
+    "semiconductor",
+    "gpu",
+    "robotics",
+    "cybersecurity",
+    "fintech",
+    "payments",
+    "electric vehicle",
+    "renewable",
+    "energy storage",
+    "biotechnology",
+    "data platform",
+    "infrastructure",
+    "automation",
+    "space",
+  ];
+
+  strongOpportunityKeywords.forEach((keyword) => {
+    if (industry.includes(keyword) || notes.includes(keyword) || wikiText.includes(keyword)) {
+      score += 2;
+    }
+  });
+
+  const credibilityKeywords = [
+    "public",
+    "multinational",
+    "founded",
+    "headquartered",
+    "revenue",
+    "platform",
+    "enterprise",
+    "customers",
+    "global",
+    "software",
+    "technology",
+  ];
+
+  credibilityKeywords.forEach((keyword) => {
+    if (wikiText.includes(keyword)) {
+      score += 1;
+    }
+  });
+
+  const riskKeywords = [
+    "controversy",
+    "lawsuit",
+    "bankruptcy",
+    "decline",
+    "layoffs",
+    "regulation",
+    "investigation",
+    "losses",
+    "competition",
+  ];
+
+  riskKeywords.forEach((keyword) => {
+    if (wikiText.includes(keyword) || notes.includes(keyword)) {
+      score -= 2;
+    }
+  });
+
+  let nameVariation = 0;
+
+  for (let i = 0; i < companyName.length; i++) {
+    nameVariation += companyName.charCodeAt(i);
+  }
+
+  score += (nameVariation % 13) - 6;
+
+  return Math.max(45, Math.min(score, 94));
+}
+
+async function fetchWikipediaData(companyName) {
+  const cleanedName = companyName.trim();
+
+  const knownCompanyPages = {
+    tesla: "Tesla, Inc.",
+    apple: "Apple Inc.",
+    microsoft: "Microsoft",
+    nvidia: "Nvidia",
+    google: "Google",
+    alphabet: "Alphabet Inc.",
+    amazon: "Amazon (company)",
+    meta: "Meta Platforms",
+    facebook: "Meta Platforms",
+    netflix: "Netflix",
+    stripe: "Stripe, Inc.",
+    openai: "OpenAI",
+    spacex: "SpaceX",
+    salesforce: "Salesforce",
+    adobe: "Adobe Inc.",
+    oracle: "Oracle Corporation",
+    ibm: "IBM",
+    intel: "Intel",
+    amd: "Advanced Micro Devices",
+    uber: "Uber",
+    airbnb: "Airbnb",
+    databricks: "Databricks",
+    snowflake: "Snowflake Inc.",
+  };
+
+  const pageTitle = knownCompanyPages[cleanedName.toLowerCase()] || cleanedName;
+
+  async function getSummary(title) {
+    const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
+      title
+    )}`;
+
+    const response = await fetch(summaryUrl);
+
+    if (!response.ok) {
+      return null;
+    }
+
+    return response.json();
+  }
+
+  let summaryData = await getSummary(pageTitle);
+
+  if (!summaryData) {
+    const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+      `${cleanedName} company`
+    )}&format=json&origin=*`;
+
+    const searchResponse = await fetch(searchUrl);
+
+    if (!searchResponse.ok) {
+      throw new Error("Wikipedia search failed.");
+    }
+
+    const searchData = await searchResponse.json();
+    const firstResult = searchData?.query?.search?.[0];
+
+    if (!firstResult) {
+      return null;
+    }
+
+    summaryData = await getSummary(firstResult.title);
+
+    if (!summaryData) {
+      return null;
+    }
+  }
 
   return {
-    score: 82,
-    summary: `${companyName} shows strong opportunity signals in ${industry}. The company appears to have meaningful growth potential based on market positioning, product direction, and strategic relevance. Key risks include competition, execution pressure, and uncertainty around long-term defensibility.`,
+    title: summaryData.title,
+    description: summaryData.description || "No description available",
+    extract: summaryData.extract || "No summary available",
+    pageUrl: summaryData.content_urls?.desktop?.page || "",
+    thumbnail: summaryData.thumbnail?.source || "",
+    source: "Wikipedia",
+    fetchedAt: new Date().toLocaleString(),
+  };
+}
+
+function createReport(form, wikiData) {
+  const companyName = form.company.trim() || "This company";
+  const score = calculateScore(form, wikiData);
+
+  const summary = wikiData?.extract
+    ? `${wikiData.extract} Based on the available public context, ${companyName} shows signals that can be evaluated across market relevance, business model clarity, competitive positioning, and execution risk.`
+    : `${companyName} does not have a confirmed live public summary available in this search. The report is generated from the user-provided context and should be treated as a preliminary research note.`;
+
+  return {
+    score,
+    summary,
     growth: [
-      `Strong positioning in ${industry}`,
-      "Clear opportunity to expand across adjacent customer segments",
-      "Potential for AI/data-driven differentiation",
-      "Market timing appears favorable based on current technology adoption trends",
+      wikiData?.description
+        ? `Public profile identified: ${wikiData.description}`
+        : "Company context can be evaluated from user-provided information",
+      form.website.trim()
+        ? `Website/domain provided for further research: ${form.website.trim()}`
+        : "Website not provided — adding a verified company domain would improve analysis quality",
+      form.industry.trim()
+        ? `Industry context available: ${form.industry.trim()}`
+        : "Industry context missing — classification would improve signal quality",
+      "Public company summary can support faster first-pass research and opportunity screening",
     ],
     risks: [
-      "Competitive pressure may increase as the market matures",
-      "Execution risk around scaling product, team, and customer acquisition",
-      "Customer concentration or unclear revenue quality may need deeper review",
-      "Long-term defensibility still needs validation",
+      "Live data is currently limited to public Wikipedia enrichment and user-provided context",
+      "Financial, funding, hiring, and news signals are not connected yet",
+      "Opportunity score is heuristic-based and should not be treated as investment advice",
+      "Further validation is needed through company website, recent news, competitors, and filings",
     ],
     nextSteps: [
-      "Review the company website, product positioning, and customer segments",
-      "Compare against 3–5 direct competitors",
-      "Identify recent funding, partnerships, hiring signals, or customer wins",
-      "Evaluate whether the opportunity is short-term traction or long-term durable advantage",
+      "Verify the company website and official product positioning",
+      "Compare the company against 3–5 competitors in the same industry",
+      "Check recent news, funding, hiring activity, and customer traction",
+      "Use this report as a first-pass screen before deeper due diligence",
     ],
+    wikiData,
+  };
+}
+
+function getPriority(score) {
+  if (score >= 85) {
+    return {
+      label: "High Priority",
+      color: "text-emerald-300 bg-emerald-400/10 border-emerald-400/20",
+    };
+  }
+
+  if (score >= 70) {
+    return {
+      label: "Watchlist",
+      color: "text-cyan-300 bg-cyan-400/10 border-cyan-400/20",
+    };
+  }
+
+  if (score >= 50) {
+    return {
+      label: "Needs Review",
+      color: "text-amber-300 bg-amber-400/10 border-amber-400/20",
+    };
+  }
+
+  return {
+    label: "Low Priority",
+    color: "text-slate-300 bg-slate-400/10 border-slate-400/20",
   };
 }
 
@@ -161,28 +377,76 @@ export default function App() {
 
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState(null);
-  const [savedReports, setSavedReports] = useState(INITIAL_SAVED_REPORTS);
+  const [error, setError] = useState("");
+  const [savedReports, setSavedReports] = useState([]);
   const [savedMessage, setSavedMessage] = useState("");
+
+  const sortedReports = [...savedReports].sort((a, b) => b.score - a.score);
+  const topReport = sortedReports[0];
+
+  useEffect(() => {
+    loadReports();
+  }, []);
+
+  async function loadReports() {
+    const { data, error } = await supabase
+      .from("company_reports")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      console.error("Error loading reports:", error);
+      setSavedReports(DEFAULT_REPORTS);
+      return;
+    }
+
+    const formattedReports = data.map((report) => ({
+      id: report.id,
+      company: report.company_name,
+      industry: report.industry || "Uncategorized",
+      location: report.location,
+      website: report.website,
+      score: report.score || 0,
+      summary: report.summary,
+      source: report.source || "Supabase",
+      date: new Date(report.created_at).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      }),
+    }));
+
+    setSavedReports(formattedReports.length > 0 ? formattedReports : DEFAULT_REPORTS);
+  }
 
   function updateField(field, value) {
     setForm((prev) => ({ ...prev, [field]: value }));
   }
 
-  function analyzeCompany() {
+  async function analyzeCompany() {
     if (!form.company.trim()) return;
 
     setLoading(true);
     setResults(null);
+    setError("");
     setSavedMessage("");
 
-    setTimeout(() => {
-      const generatedResult = createMockResult(form);
-      setResults(generatedResult);
+    try {
+      const wikiData = await fetchWikipediaData(form.company.trim());
+      const generatedReport = createReport(form, wikiData);
+      setResults(generatedReport);
+    } catch (err) {
+      console.error(err);
+
+      const fallbackReport = createReport(form, null);
+      setResults(fallbackReport);
+      setError("Live Wikipedia data could not be fetched. Showing fallback analysis.");
+    } finally {
       setLoading(false);
-    }, 1200);
+    }
   }
 
-  function saveReport() {
+  async function saveReport() {
     if (!results) {
       alert("Please analyze a company first.");
       return;
@@ -190,21 +454,32 @@ export default function App() {
 
     const companyName = form.company.trim() || "Untitled Company";
 
-    const newReport = {
-      id: Date.now(),
-      company: companyName,
-      industry: form.industry.trim() || "Uncategorized",
+    const reportToSave = {
+      company_name: companyName,
+      industry: form.industry.trim() || results.wikiData?.description || "Uncategorized",
+      location: form.location.trim() || null,
+      website: form.website.trim() || null,
       score: results.score,
-      date: new Date().toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      }),
+      summary: results.summary,
+      source: results.wikiData?.source || "Fallback analysis",
     };
 
-    setSavedReports((prev) => [newReport, ...prev]);
-    setSavedMessage(`${companyName} report saved successfully.`);
+    const { error } = await supabase.from("company_reports").insert([reportToSave]);
+
+    if (error) {
+      console.error("Error saving report:", error);
+      alert("Report could not be saved to Supabase.");
+      return;
+    }
+
+    setSavedMessage(`${companyName} report saved to Supabase.`);
+    await loadReports();
     setActiveView("saved");
+  }
+
+  function clearSavedReports() {
+    setSavedReports(DEFAULT_REPORTS);
+    setSavedMessage("Showing sample reports. Supabase data was not deleted.");
   }
 
   return (
@@ -229,12 +504,14 @@ export default function App() {
               activeView={activeView}
               setActiveView={setActiveView}
             />
+
             <NavButton
               label="Saved Reports"
               view="saved"
               activeView={activeView}
               setActiveView={setActiveView}
             />
+
             <NavButton
               label="Workflow"
               view="workflow"
@@ -243,7 +520,7 @@ export default function App() {
             />
 
             <span className="px-3 py-1 rounded-full bg-[#111827] border border-[#1A2340] text-cyan-300 text-xs">
-              MVP Build
+              Supabase Connected
             </span>
           </nav>
         </div>
@@ -262,23 +539,33 @@ export default function App() {
               </h1>
 
               <p className="mt-5 text-slate-400 text-lg max-w-3xl leading-relaxed">
-                Analyze company context, identify growth signals, flag risks, and generate
-                next-step recommendations in a structured research workflow.
+                Analyze company context, fetch public company summaries, identify growth signals,
+                flag risks, and save structured research reports into Supabase.
               </p>
             </section>
 
             <section className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
               <StatCard label="Reports Generated" value={savedReports.length + 10} />
-              <StatCard label="Avg Opportunity Score" value="78" />
-              <StatCard label="Risk Flags Found" value="9" />
+              <StatCard
+                label="Avg Opportunity Score"
+                value={
+                  savedReports.length
+                    ? Math.round(
+                        savedReports.reduce((sum, report) => sum + report.score, 0) /
+                          savedReports.length
+                      )
+                    : 0
+                }
+              />
+              <StatCard label="Backend" value="Supabase" />
             </section>
 
             <section className="rounded-2xl bg-[#111827] border border-[#1A2340] p-6 md:p-8 mb-10">
               <div className="mb-6">
                 <h2 className="text-xl font-semibold">Company Research Input</h2>
                 <p className="text-sm text-slate-500 mt-1">
-                  Add the company details you know. Later, this form will connect to Claude and
-                  Supabase.
+                  Enter a company name. SignalStack fetches a live public summary and stores saved
+                  reports in Supabase PostgreSQL.
                 </p>
               </div>
 
@@ -287,7 +574,7 @@ export default function App() {
                   label="Company Name"
                   value={form.company}
                   onChange={(e) => updateField("company", e.target.value)}
-                  placeholder="e.g. Tesla"
+                  placeholder="e.g. Tesla, OpenAI, Nvidia"
                 />
 
                 <InputField
@@ -327,9 +614,15 @@ export default function App() {
                 disabled={loading || !form.company.trim()}
                 className="mt-6 w-full rounded-xl py-4 font-semibold bg-gradient-to-r from-indigo-500 to-cyan-400 text-white disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {loading ? "Analyzing company signals..." : "Analyze Company"}
+                {loading ? "Fetching live data and analyzing..." : "Analyze Company"}
               </button>
             </section>
+
+            {error && (
+              <div className="mb-6 rounded-xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-sm text-amber-300">
+                {error}
+              </div>
+            )}
 
             {results && (
               <section className="space-y-6 mb-12">
@@ -371,16 +664,66 @@ export default function App() {
                     <p className="text-slate-300 leading-relaxed">{results.summary}</p>
 
                     <div className="mt-5 flex flex-wrap gap-2">
-                      {[form.industry, form.location, form.website].filter(Boolean).map((item) => (
-                        <span
-                          key={item}
-                          className="text-xs px-3 py-1 rounded-full bg-[#1A2340] text-slate-300"
-                        >
-                          {item}
-                        </span>
-                      ))}
+                      {[form.industry, form.location, form.website]
+                        .filter(Boolean)
+                        .map((item) => (
+                          <span
+                            key={item}
+                            className="text-xs px-3 py-1 rounded-full bg-[#1A2340] text-slate-300"
+                          >
+                            {item}
+                          </span>
+                        ))}
                     </div>
                   </div>
+                </div>
+
+                <div className="rounded-2xl bg-[#111827] border border-[#1A2340] p-6">
+                  <p className="text-xs uppercase tracking-widest text-cyan-300 font-semibold mb-4">
+                    Live Data Source
+                  </p>
+
+                  {results.wikiData ? (
+                    <div className="grid grid-cols-1 md:grid-cols-[120px_1fr] gap-5">
+                      {results.wikiData.thumbnail ? (
+                        <img
+                          src={results.wikiData.thumbnail}
+                          alt={results.wikiData.title}
+                          className="w-28 h-28 object-cover rounded-xl border border-[#1A2340]"
+                        />
+                      ) : (
+                        <div className="w-28 h-28 rounded-xl bg-[#0D1526] border border-[#1A2340] flex items-center justify-center text-3xl font-bold text-cyan-300">
+                          {form.company.slice(0, 1).toUpperCase()}
+                        </div>
+                      )}
+
+                      <div>
+                        <h3 className="font-semibold text-lg">{results.wikiData.title}</h3>
+                        <p className="text-sm text-slate-500 mt-1">
+                          {results.wikiData.description}
+                        </p>
+                        <p className="text-sm text-slate-400 mt-3">
+                          Source: Wikipedia • Fetched at {results.wikiData.fetchedAt}
+                        </p>
+
+                        {results.wikiData.pageUrl && (
+                          <a
+                            href={results.wikiData.pageUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-block mt-3 text-sm text-cyan-300 hover:underline"
+                          >
+                            View source page
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-slate-400">
+                      No live Wikipedia summary found. This report used fallback logic based on your
+                      input.
+                    </p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -411,19 +754,29 @@ export default function App() {
 
         {activeView === "saved" && (
           <section>
-            <div className="mb-8">
-              <p className="text-xs uppercase tracking-widest text-cyan-300 font-semibold mb-3">
-                Saved Reports
-              </p>
+            <div className="mb-8 flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+              <div>
+                <p className="text-xs uppercase tracking-widest text-cyan-300 font-semibold mb-3">
+                  Saved Reports
+                </p>
 
-              <h1 className="text-4xl md:text-5xl font-bold tracking-tight">
-                Research history
-              </h1>
+                <h1 className="text-4xl md:text-5xl font-bold tracking-tight">
+                  Research comparison
+                </h1>
 
-              <p className="mt-4 text-slate-400 max-w-2xl leading-relaxed">
-                Saved company reports are listed here for comparison, follow-up research, and future
-                Supabase storage.
-              </p>
+                <p className="mt-4 text-slate-400 max-w-2xl leading-relaxed">
+                  Saved reports are stored in Supabase PostgreSQL and sorted by opportunity score so
+                  you can compare which companies deserve deeper follow-up.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={clearSavedReports}
+                className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-slate-300 hover:bg-slate-800"
+              >
+                Show Sample Reports
+              </button>
             </div>
 
             {savedMessage && (
@@ -432,24 +785,119 @@ export default function App() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {savedReports.map((report) => (
-                <div
-                  key={report.id}
-                  className="rounded-xl bg-[#111827] border border-[#1A2340] p-5"
-                >
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <h3 className="font-semibold">{report.company}</h3>
-                      <p className="text-sm text-slate-500 mt-1">{report.industry}</p>
-                    </div>
+            {topReport && (
+              <div className="mb-6 rounded-2xl bg-[#111827] border border-cyan-400/20 p-6">
+                <p className="text-xs uppercase tracking-widest text-cyan-300 font-semibold">
+                  Top Opportunity
+                </p>
 
-                    <span className="font-mono text-cyan-300 font-bold">{report.score}</span>
+                <div className="mt-3 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                  <div>
+                    <h2 className="text-2xl font-bold">{topReport.company}</h2>
+                    <p className="text-sm text-slate-500 mt-1">{topReport.industry}</p>
                   </div>
 
-                  <p className="text-xs text-slate-600 mt-4">{report.date}</p>
+                  <div className="text-left md:text-right">
+                    <p className="text-3xl font-mono font-bold text-cyan-300">
+                      {topReport.score}
+                    </p>
+                    <p className="text-xs text-slate-500">Opportunity Score</p>
+                  </div>
                 </div>
-              ))}
+              </div>
+            )}
+
+            <div className="mb-8 rounded-2xl bg-[#111827] border border-[#1A2340] overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#1A2340]">
+                <h2 className="font-semibold">Company Comparison Table</h2>
+                <p className="text-sm text-slate-500 mt-1">
+                  Reports are ranked from highest to lowest opportunity score.
+                </p>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-[#0D1526] text-slate-400 uppercase tracking-widest text-xs">
+                    <tr>
+                      <th className="text-left px-5 py-4">Company</th>
+                      <th className="text-left px-5 py-4">Industry</th>
+                      <th className="text-left px-5 py-4">Score</th>
+                      <th className="text-left px-5 py-4">Priority</th>
+                      <th className="text-left px-5 py-4">Source</th>
+                      <th className="text-left px-5 py-4">Date</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {sortedReports.map((report) => {
+                      const priority = getPriority(report.score);
+
+                      return (
+                        <tr key={report.id} className="border-t border-[#1A2340]">
+                          <td className="px-5 py-4 font-semibold text-white">
+                            {report.company}
+                          </td>
+
+                          <td className="px-5 py-4 text-slate-400">{report.industry}</td>
+
+                          <td className="px-5 py-4">
+                            <span className="font-mono font-bold text-cyan-300">
+                              {report.score}
+                            </span>
+                          </td>
+
+                          <td className="px-5 py-4">
+                            <span
+                              className={`inline-flex rounded-full border px-3 py-1 text-xs ${priority.color}`}
+                            >
+                              {priority.label}
+                            </span>
+                          </td>
+
+                          <td className="px-5 py-4 text-slate-500">{report.source}</td>
+
+                          <td className="px-5 py-4 text-slate-500">{report.date}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {sortedReports.map((report) => {
+                const priority = getPriority(report.score);
+
+                return (
+                  <div
+                    key={report.id}
+                    className="rounded-xl bg-[#111827] border border-[#1A2340] p-5"
+                  >
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <h3 className="font-semibold">{report.company}</h3>
+                        <p className="text-sm text-slate-500 mt-1">{report.industry}</p>
+                      </div>
+
+                      <span className="font-mono text-cyan-300 font-bold">{report.score}</span>
+                    </div>
+
+                    <div className="mt-4">
+                      <span
+                        className={`inline-flex rounded-full border px-3 py-1 text-xs ${priority.color}`}
+                      >
+                        {priority.label}
+                      </span>
+                    </div>
+
+                    <div className="mt-4 flex items-center justify-between gap-3">
+                      <p className="text-xs text-slate-600">{report.date}</p>
+                      <p className="text-xs text-slate-500">{report.source}</p>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </section>
         )}
@@ -465,22 +913,41 @@ export default function App() {
             </h1>
 
             <p className="text-slate-400 max-w-2xl leading-relaxed mb-8">
-              SignalStack is designed as a structured company intelligence workflow. The current
-              MVP uses frontend state, and the next phase will connect Claude API and Supabase.
+              This MVP uses live Wikipedia enrichment, heuristic opportunity scoring, and Supabase
+              PostgreSQL for saved reports. The next phase can add news APIs, SEC data, and Claude.
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
               {[
-                ["01", "Input company context", "Add company details, website, market, and notes."],
+                [
+                  "01",
+                  "Input company context",
+                  "Add company name, website, industry, location, and notes.",
+                ],
                 [
                   "02",
-                  "Generate signal analysis",
-                  "Produce structured growth, risk, and opportunity insights.",
+                  "Fetch live public data",
+                  "Retrieve a real company summary from Wikipedia when available.",
                 ],
                 [
                   "03",
-                  "Save and compare reports",
-                  "Build a lightweight research history for follow-up decisions.",
+                  "Generate signal report",
+                  "Create growth signals, risk signals, score, and next-step recommendations.",
+                ],
+                [
+                  "04",
+                  "Save to Supabase",
+                  "Persist reports in a real PostgreSQL database instead of only local browser state.",
+                ],
+                [
+                  "05",
+                  "Compare saved reports",
+                  "Rank saved reports by opportunity score and assign priority levels.",
+                ],
+                [
+                  "06",
+                  "Prepare for deeper due diligence",
+                  "Next sources can include news, filings, funding, hiring, and competitor signals.",
                 ],
               ].map(([num, title, desc]) => (
                 <div key={num} className="rounded-xl bg-[#0D1526] border border-[#1E2D4A] p-5">
